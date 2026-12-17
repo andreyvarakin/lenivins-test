@@ -31,7 +31,7 @@ const TASK1_ROWS = [
   ['Время работы', 'ВСТАВИТЬ'],
   ['AI-инструменты', 'Claude Code (модель Claude Opus 5.5): страница-отчёт (HTML/CSS/JS без библиотек) и код бота. ' +
     'Бот: Telegram Bot API + Google Apps Script, данные пишутся в эту таблицу.'],
-  ['Telegram-бот', 'ВСТАВИТЬ @ИМЯ_БОТА'],
+  ['Telegram-бот', '@iloyou_nova7k_bot — https://t.me/iloyou_nova7k_bot'],
 ];
 
 const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)*\.[A-Z]{2,}/gi;
