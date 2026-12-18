@@ -1,15 +1,15 @@
 /**
  * Задача 2: Telegram-бот, который записывает присланные email в Google Таблицу.
  *
- * Скрипт привязан к таблице (Расширения → Apps Script). Бот работает через вебхук:
- * Telegram отправляет каждое сообщение на адрес веб-приложения Apps Script (doPost).
- * Сервер не нужен.
+ * Скрипт привязан к таблице (Расширения → Apps Script). Сервер не нужен.
+ * Бот забирает сообщения опросом (getUpdates) по триггеру раз в минуту: вебхук на веб-приложение
+ * Apps Script не работает, Telegram получает редирект 302 и застревает на первом сообщении.
  *
  * Настройка: см. README.md, раздел «Задача 2».
  *   1. Свойства скрипта: TELEGRAM_TOKEN = токен от @BotFather.
- *   2. Запустить setup() — создаст листы и секрет вебхука.
- *   3. Развернуть как веб-приложение (выполнять от моего имени, доступ: все).
- *   4. Запустить setWebhook().
+ *   2. Запустить setup() — создаст листы.
+ *   3. Запустить startPolling() — снимет вебхук, если он был, и заберёт накопившиеся сообщения.
+ *   4. Триггеры → добавить: функция poll, по времени, каждую минуту.
  */
 
 const SHEET_TASK1 = 'Задание №1';
@@ -102,6 +102,39 @@ function setWebhook() {
 /** Диагностика: что Telegram думает о вебхуке. */
 function webhookInfo() { Logger.log(tg_('getWebhookInfo', {})); }
 
+/**
+ * Основной режим: опрос. Веб-приложение Apps Script отвечает на POST редиректом 302, Telegram считает
+ * доставку вебхука неудачной и бесконечно повторяет первое обновление, остальные стоят в очереди
+ * (проверено: pending_update_count растёт, last_error "302 Found"). Поэтому сообщения забираются
+ * через getUpdates триггером «по времени, каждую минуту» (Триггеры → poll). Задержка ответа до минуты.
+ */
+function startPolling() {
+  Logger.log(tg_('deleteWebhook', { drop_pending_updates: false }));
+  poll();
+}
+
+function poll() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(1000)) return; // предыдущий запуск ещё идёт
+  try {
+    const p = props_();
+    const last = Number(p.getProperty('LAST_UPDATE_ID') || 0);
+    const res = JSON.parse(tg_('getUpdates', { offset: last + 1, timeout: 0, allowed_updates: ['message'] }));
+    if (!res.ok) throw new Error('getUpdates: ' + JSON.stringify(res));
+    res.result.forEach(function (u) {
+      // сначала запоминаем update_id: сообщение, на котором упали, не будет обрабатываться по кругу
+      p.setProperty('LAST_UPDATE_ID', String(u.update_id));
+      try {
+        if (u.message && u.message.chat) handleMessage_(u.message);
+      } catch (err) {
+        console.error(err && err.stack || err);
+      }
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function doGet() {
   return ContentService.createTextOutput('ok');
 }
@@ -163,12 +196,13 @@ function handleMessage_(msg) {
   const rows = emails.map(function (m) { return [when, m, who, String(chatId)]; });
 
   const lock = LockService.getScriptLock();
-  lock.waitLock(20000);
+  const own = !lock.hasLock(); // из poll() блокировка уже взята
+  if (own) lock.waitLock(20000);
   try {
     const start = sheet.getLastRow() + 1;
     sheet.getRange(start, 1, rows.length, rows[0].length).setValues(rows);
   } finally {
-    lock.releaseLock();
+    if (own) lock.releaseLock();
   }
 
   reply_(chatId, (emails.length === 1 ? 'Записал в таблицу: ' : 'Записал в таблицу (' + emails.length + '): ') + emails.join(', '));
